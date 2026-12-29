@@ -1,150 +1,343 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Processing Payment...</title>
-
-    <!-- SEO: prevent search engine indexing of this redirect page -->
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
-
-    <!-- Referrer: do not leak payment details (VPA, amount) to gateway servers -->
     <meta name="referrer" content="no-referrer">
-
-    <!--
-        Content Security Policy:
-        - unsafe-inline is REMOVED — inline scripts are not permitted.
-        - router.js is whitelisted by its exact SHA-256 hash (SRI).
-        - QRCode CDN is whitelisted by domain; its bytes are verified by the
-          integrity= attribute on the <script> tag below.
-        - frame-ancestors is enforced by the HTTP header in _headers because
-          browsers ignore it in a meta-delivered policy.
-    -->
+    <meta name="theme-color" content="#f4f7fb">
+    <title>AutoKart payment</title>
     <meta http-equiv="Content-Security-Policy"
           content="default-src 'none';
-                   script-src 'sha256-pxVKUYtEgNKJalJx25zhyKDO3Ebr5A3Oe8Dv6EflHmY='
-                               https://cdnjs.cloudflare.com;
+                   script-src 'sha256-IG+ENoHIHO6vaabpoBdg7vECkHy8RzhURbFxdgTZrFw=' https://cdnjs.cloudflare.com;
                    style-src 'unsafe-inline';
                    img-src 'self' data:;
                    connect-src 'none';">
-
-    <!--
-        QRCode library loaded from a trusted CDN.
-        The integrity= hash is verified by the browser before execution.
-        If the CDN serves different bytes (tampered/compromised), it is refused.
-    -->
     <script id="qrcode-library" async src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"
             integrity="sha256-xUHvBjJ4hahBW8qN9gceFBibSFUzbe9PNttUvehITzY="
             crossorigin="anonymous"></script>
-
-    <!--
-        Payment routing logic in an external file, verified by SRI hash.
-        Keeping JS external allows CSP to whitelist it by hash without unsafe-inline.
-    -->
-    <script src="./router.js"
-            integrity="sha256-pxVKUYtEgNKJalJx25zhyKDO3Ebr5A3Oe8Dv6EflHmY="
-            crossorigin="anonymous"></script>
-
+    <script src="./router.js" integrity="sha256-IG+ENoHIHO6vaabpoBdg7vECkHy8RzhURbFxdgTZrFw=" crossorigin="anonymous"></script>
     <style>
+        :root {
+            color-scheme: light;
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            color: #17243a;
+            background: #f4f7fb;
+            font-synthesis: none;
+            text-rendering: optimizeLegibility;
+            -webkit-font-smoothing: antialiased;
+            --blue: #1769e0;
+            --blue-dark: #1053bd;
+            --muted: #637187;
+            --line: #e4eaf2;
+        }
+
+        * { box-sizing: border-box; }
+
         body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background-color: #f4f7f6;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
+            min-width: 320px;
+            min-height: 100vh;
             margin: 0;
-            color: #333;
+            padding: 28px 18px 44px;
         }
 
-        .container {
-            background: #ffffff;
-            padding: 30px;
-            border-radius: 12px;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-            text-align: center;
-            max-width: 360px;
-            width: 100%;
+        .page-shell { width: min(100%, 980px); margin: 0 auto; }
+
+        .brand-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin: 0 0 24px;
         }
 
-        .loader {
-            border: 4px solid #f3f3f3;
-            border-top: 4px solid #0070f3;
-            border-radius: 50%;
-            width: 40px;
-            height: 40px;
-            animation: spin 1s linear infinite;
-            margin: 20px auto;
-        }
-
-        #qrcode {
-            margin: 20px auto;
-            padding: 10px;
-            background: white;
-            display: inline-block;
-            border: 1px solid #eaeaea;
-            border-radius: 8px;
-        }
-
-        .retry-button {
-            border: 0;
-            border-radius: 8px;
-            background: #0070f3;
+        .brand { display: inline-flex; align-items: center; gap: 11px; color: #10213b; text-decoration: none; }
+        .brand-mark {
+            display: grid;
+            width: 42px;
+            height: 42px;
+            place-items: center;
+            border-radius: 13px;
+            background: linear-gradient(145deg, #267cf0, #1255c4);
             color: #fff;
+            font-size: 22px;
+            font-weight: 800;
+            letter-spacing: -1.5px;
+            box-shadow: 0 5px 12px #1769e033;
+        }
+        .brand-name { font-size: 20px; font-weight: 750; letter-spacing: -.6px; }
+        .checkout-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+
+        .payment-card {
+            overflow: hidden;
+            border: 1px solid #e9eef5;
+            border-radius: 22px;
+            background: #fff;
+            box-shadow: 0 18px 50px #243b5a12, 0 2px 7px #243b5a08;
+        }
+
+        .card-heading { padding: 30px 34px 22px; border-bottom: 1px solid var(--line); }
+        .eyebrow { margin: 0 0 7px; color: var(--muted); font-size: 13px; font-weight: 650; letter-spacing: .02em; }
+        h1 { margin: 0; color: #14233b; font-size: clamp(23px, 4vw, 30px); letter-spacing: -.8px; }
+        .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+
+        .loading-state, .error-state {
+            padding: 54px 24px 62px;
+            text-align: center;
+        }
+        .spinner {
+            width: 36px;
+            height: 36px;
+            margin: 0 auto 18px;
+            border: 3px solid #dce8fa;
+            border-top-color: var(--blue);
+            border-radius: 50%;
+            animation: spin .9s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .loading-state h2, .error-state h2 { margin: 0; font-size: 18px; }
+        .loading-state p, .error-state p { max-width: 480px; margin: 8px auto 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+        .error-state { color: #a32932; }
+        .error-state p { color: #6e4c53; }
+
+        .payment-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .9fr); }
+        .details-column { padding: 30px 34px 34px; }
+        .payee-block { padding: 0 0 25px; border-bottom: 1px solid var(--line); }
+        .vendor-name { margin: 0; color: #20314b; font-size: 18px; font-weight: 700; }
+        .amount-label { margin: 22px 0 5px; color: var(--muted); font-size: 13px; font-weight: 600; }
+        .amount { margin: 0; color: #10213b; font-size: clamp(36px, 6vw, 48px); font-weight: 760; letter-spacing: -1.8px; line-height: 1.1; }
+
+        .info-list { margin: 24px 0 0; }
+        .info-row { display: flex; justify-content: space-between; gap: 18px; padding: 11px 0; }
+        .info-row dt { flex: 0 0 auto; color: var(--muted); font-size: 13px; }
+        .info-row dd { max-width: 66%; margin: 0; color: #24344c; font-size: 13px; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+        .info-row dd.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+        .status-line { display: flex; align-items: center; gap: 9px; margin-top: 18px; color: #775c12; font-size: 13px; font-weight: 650; }
+        .status-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #e0a52d; }
+        .status-line[data-status="paid"] { color: #15734a; }
+        .status-line[data-status="paid"] .status-dot { background: #25a56a; }
+
+        .qr-column {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 29px 28px 32px;
+            background: linear-gradient(160deg, #fbfdff, #f7faff);
+            border-left: 1px solid var(--line);
+            text-align: center;
+        }
+        .qr-column h2 { margin: 0; color: #192a44; font-size: 18px; }
+        .qr-instruction { margin: 8px 0 17px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+        .qr-frame {
+            display: grid;
+            min-width: 278px;
+            min-height: 278px;
+            place-items: center;
+            padding: 18px;
+            border: 1px solid #e5ebf4;
+            border-radius: 18px;
+            background: #fff;
+            box-shadow: 0 7px 22px #1d3f6c0d;
+        }
+        #qrcode { display: grid; place-items: center; min-width: 240px; min-height: 240px; }
+        #qrcode img, #qrcode canvas { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
+        .account-holder-label { margin: 18px 0 4px; color: var(--muted); font-size: 12px; }
+        .account-holder { margin: 0; color: #1c2c45; font-size: 15px; font-weight: 700; }
+
+        .qr-actions { display: grid; width: min(100%, 310px); gap: 10px; margin-top: 20px; }
+        .action-button {
+            display: inline-flex;
+            min-height: 46px;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 11px 16px;
+            border: 1px solid transparent;
+            border-radius: 11px;
             cursor: pointer;
             font: inherit;
-            font-weight: 600;
-            padding: 12px 18px;
+            font-size: 14px;
+            font-weight: 680;
+            transition: background-color .15s ease, border-color .15s ease;
+        }
+        .action-button:focus-visible { outline: 3px solid #1769e055; outline-offset: 2px; }
+        .action-primary { background: var(--blue); color: #fff; }
+        .action-primary:hover { background: var(--blue-dark); }
+        .action-secondary { border-color: #d7e2f1; background: #fff; color: #174e9c; }
+        .action-secondary:hover { background: #f0f6ff; }
+        .action-button:disabled { cursor: not-allowed; opacity: .55; }
+        .refresh-button {
+            min-height: 34px;
+            border: 0;
+            background: transparent;
+            color: #315f9d;
+            cursor: pointer;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 650;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+        .refresh-button:focus-visible { outline: 3px solid #1769e055; outline-offset: 2px; border-radius: 4px; }
+        .copy-confirmation { min-height: 19px; margin: 8px 0 0; color: #16764c; font-size: 12px; }
+        .copy-confirmation[data-error="true"] { color: #a45b12; }
+
+        .manual-copy-label { display: block; margin-top: 10px; color: #526178; font-size: 12px; text-align: left; }
+        .upi-copy-value {
+            display: block;
+            width: 100%;
+            min-height: 42px;
+            margin-top: 5px;
+            padding: 9px 11px;
+            border: 1px solid #cbd8e9;
+            border-radius: 8px;
+            background: #fff;
+            color: #20314b;
+            font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+            user-select: all;
+        }
+        .trust-note {
+            display: flex;
+            gap: 11px;
+            margin: 0 34px 30px;
+            padding: 15px 16px;
+            border: 1px solid #e7edf5;
+            border-radius: 12px;
+            background: #fafcff;
+            color: #526178;
+            font-size: 12px;
+            line-height: 1.55;
+        }
+        .trust-icon { flex: 0 0 auto; color: #3565a7; font-size: 15px; }
+
+        .how-to-pay { margin: 22px 34px 30px; padding-top: 21px; border-top: 1px solid var(--line); }
+        .how-to-pay h2 { margin: 0 0 13px; font-size: 15px; }
+        .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+        .steps li { display: flex; gap: 9px; color: #5f6d80; font-size: 12px; line-height: 1.5; }
+        .step-number { display: grid; width: 22px; height: 22px; flex: 0 0 22px; place-items: center; border-radius: 50%; background: #edf4ff; color: #1c60bb; font-size: 11px; font-weight: 700; }
+        .page-footer { padding: 18px 4px 0; color: #748197; font-size: 11px; line-height: 1.5; text-align: center; }
+        .hidden { display: none !important; }
+
+        @media (max-width: 720px) {
+            body { padding: 18px 12px 30px; }
+            .brand-bar { margin-bottom: 16px; }
+            .brand-mark { width: 38px; height: 38px; border-radius: 11px; }
+            .brand-name { font-size: 18px; }
+            .checkout-label { font-size: 12px; }
+            .payment-card { border-radius: 17px; }
+            .card-heading { padding: 23px 21px 19px; }
+            .payment-content { grid-template-columns: 1fr; }
+            .qr-column { grid-row: 1; padding: 25px 20px 24px; border-right: 0; border-bottom: 1px solid var(--line); border-left: 0; }
+            .details-column { padding: 22px 21px 25px; }
+            .qr-frame { min-width: 260px; min-height: 260px; padding: 12px; }
+            .steps { grid-template-columns: 1fr 1fr; row-gap: 14px; }
+            .trust-note, .how-to-pay { margin-right: 21px; margin-left: 21px; }
         }
 
-        .hidden {
-            display: none !important;
+        @media (max-width: 390px) {
+            .qr-frame { min-width: 244px; min-height: 244px; }
+            #qrcode { min-width: 220px; min-height: 220px; }
+            .info-row { gap: 10px; }
+            .info-row dd { max-width: 62%; }
         }
 
-        .error {
-            color: #dc2626;
-            font-weight: 500;
-        }
-
-        @keyframes spin {
-            0%   { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
         }
     </style>
 </head>
-
 <body>
+    <main id="payment-app" class="page-shell">
+        <header class="brand-bar">
+            <a class="brand" href="./" aria-label="AutoKart payment home">
+                <span class="brand-mark" aria-hidden="true">A</span>
+                <span class="brand-name">AutoKart</span>
+            </a>
+            <span class="checkout-label">Payment checkout</span>
+        </header>
 
-    <div class="container">
-        <!-- State 1: Connecting / Redirecting (Mobile or Gateway Redirect) -->
-        <div id="redirecting-state">
-            <div class="loader"></div>
-            <h3>Connecting to Gateway...</h3>
-            <p>Please wait while we route you securely to finish your payment.</p>
-        </div>
+        <section class="payment-card" aria-labelledby="page-title">
+            <div class="card-heading">
+                <p class="eyebrow">Payment details</p>
+                <h1 id="page-title">Complete your payment</h1>
+                <p class="subtitle">Review the details below and pay securely using your preferred UPI app.</p>
+            </div>
 
-        <!-- State 2: Desktop UPI Fallback (QR Code Shown) -->
-        <div id="desktop-state" class="hidden">
-            <h3>Scan to Pay</h3>
-            <p>Open any UPI app (GPay, PhonePe, Paytm) and scan the QR code below to complete payment.</p>
-            <div id="qrcode"></div>
-        </div>
+            <div id="loading-state" class="loading-state" role="status" aria-live="polite">
+                <div class="spinner" aria-hidden="true"></div>
+                <h2>Loading payment details</h2>
+                <p>We’re preparing the payment details from your payment link.</p>
+            </div>
 
-        <!-- State 3: UPI app did not open or the user returned to this page -->
-        <div id="mobile-fallback-state" class="hidden">
-            <h3>Still need to pay?</h3>
-            <p>If your UPI app did not open, tap below to try again.</p>
-            <button id="retry-upi-button" class="retry-button" type="button">Open UPI app</button>
-        </div>
+            <div id="error-state" class="error-state hidden" role="alert" aria-live="assertive">
+                <h2 id="error-title">Payment details unavailable</h2>
+                <p id="error-message">We couldn’t load this payment request. Check the order link or try again later.</p>
+            </div>
 
-        <!-- State 4: Errors / Blocks -->
-        <div id="error-state" class="hidden">
-            <h3 class="error">Payment Blocked</h3>
-            <p id="error-message">This redirect cannot be processed safely.</p>
-        </div>
-    </div>
+            <div id="payment-state" class="hidden">
+                <div class="payment-content">
+                    <section class="details-column" aria-label="Payment information">
+                        <div class="payee-block">
+                            <p class="eyebrow">Pay to vendor</p>
+                            <p id="vendor-name" class="vendor-name"></p>
+                            <p class="amount-label">Amount to pay</p>
+                            <p id="amount" class="amount"></p>
+                        </div>
 
+                        <dl class="info-list">
+                            <div class="info-row">
+                                <dt>UPI ID</dt>
+                                <dd id="upi-id-display" class="mono"></dd>
+                            </div>
+                            <div class="info-row">
+                                <dt>Order reference</dt>
+                                <dd id="order-reference"></dd>
+                            </div>
+                        </dl>
+
+                        <div id="payment-status" class="status-line" data-status="pending" role="status" aria-live="polite">
+                            <span class="status-dot" aria-hidden="true"></span>
+                            <span id="payment-status-text">Payment status: Pending</span>
+                        </div>
+                    </section>
+
+                    <section class="qr-column" aria-labelledby="qr-heading">
+                        <h2 id="qr-heading">Scan to pay</h2>
+                        <p id="qr-instruction" class="qr-instruction">Open your UPI app and scan this code with your phone.</p>
+                        <div class="qr-frame">
+                            <div id="qrcode" role="img" aria-label="UPI payment QR code"></div>
+                        </div>
+                        <p class="account-holder-label">Account holder</p>
+                        <p id="account-holder-name" class="account-holder"></p>
+                        <div class="qr-actions">
+                            <button id="copy-upi-button" class="action-button action-primary" type="button">Copy UPI ID</button>
+                            <button id="download-qr-button" class="action-button action-secondary" type="button">Download QR Code</button>
+                            <button id="refresh-qr-button" class="refresh-button" type="button">Generate a fresh QR</button>
+                        </div>
+                        <p id="copy-confirmation" class="copy-confirmation" aria-live="polite"></p>
+                        <label id="upi-id-copy-label" class="manual-copy-label hidden" for="upi-id-copy">Select and copy this UPI ID</label>
+                        <input id="upi-id-copy" class="upi-copy-value hidden" type="text" readonly aria-label="UPI ID selected for manual copying">
+                    </section>
+                </div>
+
+                <aside class="trust-note">
+                    <span class="trust-icon" aria-hidden="true">ⓘ</span>
+                    <span>Please confirm the account holder name and amount in your UPI app before paying.</span>
+                </aside>
+
+                <section class="how-to-pay" aria-labelledby="how-to-pay-heading">
+                    <h2 id="how-to-pay-heading">How to pay</h2>
+                    <ol class="steps">
+                        <li><span class="step-number">1</span><span>Open your preferred UPI app.</span></li>
+                        <li><span class="step-number">2</span><span>Scan the QR or copy the UPI ID.</span></li>
+                        <li><span class="step-number">3</span><span>If you pasted the UPI ID, enter the displayed amount and confirm the account holder.</span></li>
+                        <li><span class="step-number">4</span><span>Authorize payment in your UPI app.</span></li>
+                    </ol>
+                </section>
+            </div>
+        </section>
+
+        <footer class="page-footer">Payment status remains pending on this page. Check your AutoKart order for confirmation after paying.</footer>
+    </main>
 </body>
-
 </html>

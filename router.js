@@ -1,53 +1,35 @@
-async function routePayment() {
-
-    // =========================================================
-    // ALLOWLISTS — edit these to match your actual gateway URLs
-    // Tightened to exact hostnames only (no wildcard subdomains)
-    // =========================================================
-    const trustedDomains = [
+async function loadPaymentPage() {
+    const trustedGatewayDomains = [
         'payments.cashfree.com',
         'payments-test.cashfree.com'
-        // Add exact hostnames as needed: 'api.razorpay.com', 'checkout.stripe.com'
     ];
+    const loadingState = document.getElementById('loading-state');
+    const paymentState = document.getElementById('payment-state');
+    const errorState = document.getElementById('error-state');
+    const errorTitle = document.getElementById('error-title');
+    const errorMessage = document.getElementById('error-message');
+    const qrContainer = document.getElementById('qrcode');
+    const copyButton = document.getElementById('copy-upi-button');
+    const downloadButton = document.getElementById('download-qr-button');
+    const refreshQrButton = document.getElementById('refresh-qr-button');
+    const copyConfirmation = document.getElementById('copy-confirmation');
+    const manualCopyInput = document.getElementById('upi-id-copy');
+    const manualCopyLabel = document.getElementById('upi-id-copy-label');
 
-    // =========================================================
-    // ROUTING ENGINE
-    // =========================================================
-
-    // Grab the raw query string so ampersands inside an unencoded payment link
-    // remain part of that link. Decode only links whose scheme separator was
-    // encoded by the outer URL. This preserves escapes already inside raw UPI
-    // parameters, such as %20 in the payee name or transaction note.
-    const rawSearch   = window.location.search.slice(1); // strip leading '?'
-    const plPrefix    = 'paymentLink=';
-    const plIndex     = rawSearch.indexOf(plPrefix);
-    let   targetUrl   = null;
-
-    if (plIndex !== -1) {
-        const rawValue = rawSearch.slice(plIndex + plPrefix.length);
-        if (/^[a-z][a-z0-9+.-]*%3a/i.test(rawValue)) {
-            try {
-                targetUrl = decodeURIComponent(rawValue);
-            } catch (e) {
-                targetUrl = rawValue;
-            }
-        } else {
-            targetUrl = rawValue;
-        }
+    function showError(title, message) {
+        loadingState.classList.add('hidden');
+        paymentState.classList.add('hidden');
+        errorState.classList.remove('hidden');
+        errorTitle.innerText = title;
+        errorMessage.innerText = message;
     }
 
-    const redirectingState = document.getElementById('redirecting-state');
-    const desktopState     = document.getElementById('desktop-state');
-    const mobileFallbackState = document.getElementById('mobile-fallback-state');
-    const retryUpiButton   = document.getElementById('retry-upi-button');
-    const errorState       = document.getElementById('error-state');
-    const errorMessage     = document.getElementById('error-message');
-
-    function showError(msg) {
-        redirectingState.classList.add('hidden');
-        desktopState.classList.add('hidden');
-        errorState.classList.remove('hidden');
-        errorMessage.innerText = msg;
+    function parseAmount(value) {
+        const amount = Number(value);
+        if (!Number.isFinite(amount) || amount <= 0) return null;
+        const paise = Math.round(amount * 100);
+        if (!Number.isSafeInteger(paise) || Math.abs(amount * 100 - paise) > 0.000001) return null;
+        return paise / 100;
     }
 
     let lastAttemptTimestamp = 0;
@@ -57,8 +39,7 @@ async function routePayment() {
 
         const fragmentStart = upiUrl.indexOf('#', queryStart);
         const queryEnd = fragmentStart === -1 ? upiUrl.length : fragmentStart;
-        const query = upiUrl.slice(queryStart + 1, queryEnd);
-        const fields = query.split('&');
+        const fields = upiUrl.slice(queryStart + 1, queryEnd).split('&');
         const trIndex = fields.findIndex(field => {
             const equalsIndex = field.indexOf('=');
             return (equalsIndex === -1 ? field : field.slice(0, equalsIndex)) === 'tr';
@@ -78,139 +59,186 @@ async function routePayment() {
             + (fragmentStart === -1 ? '' : upiUrl.slice(fragmentStart));
     }
 
-    if (!targetUrl) {
-        showError("Missing payment link parameter.");
-        return;
-    }
+    function waitForQrLibrary(script) {
+        if (typeof QRCode !== 'undefined') return Promise.resolve(true);
+        if (!script) return Promise.resolve(false);
 
-    // --- ROUTE 1: UPI NATIVE PROTOCOL ---
-    // Checked BEFORE new URL() — browsers throw TypeError on non-standard schemes.
-    if (/^upi:\/\//i.test(targetUrl)) {
-
-        // Improved mobile detection: also handles iPads in desktop mode
-        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-            || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
-
-        // Safely extract UPI params without the URL constructor
-        const queryStart = targetUrl.indexOf('?');
-        const upiParams  = queryStart !== -1
-            ? new URLSearchParams(targetUrl.slice(queryStart + 1))
-            : new URLSearchParams();
-
-        // pa must exist
-        const payeeAddress = (upiParams.get('pa') || '').trim().toLowerCase();
-        if (!payeeAddress) {
-            showError("UPI recipient address is missing. Transaction blocked.");
-            return;
-        }
-
-        // Amount must be a valid positive number
-        const amount = parseFloat(upiParams.get('am') || '');
-        if (isNaN(amount) || amount <= 0) {
-            showError("Invalid payment amount in UPI link.");
-            return;
-        }
-
-        // Currency must be INR if present
-        const currency = (upiParams.get('cu') || 'INR').toUpperCase();
-        if (currency !== 'INR') {
-            showError("Only INR payments are supported.");
-            return;
-        }
-
-        if (isMobile) {
-            redirectingState.querySelector('h3').innerText = 'Opening your UPI app...';
-            redirectingState.querySelector('p').innerText = 'If it does not open, use the button below to try again.';
-            let handoffDelayElapsed = false;
-            const showMobileFallback = () => {
-                if (handoffDelayElapsed && document.visibilityState === 'visible') {
-                    redirectingState.classList.add('hidden');
-                    mobileFallbackState.classList.remove('hidden');
-                }
+        return new Promise(resolve => {
+            let settled = false;
+            const finish = available => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeout);
+                resolve(available);
             };
-            document.addEventListener('visibilitychange', showMobileFallback);
-            retryUpiButton.addEventListener('click', () => {
-                window.location.href = addAttemptTimestampToTr(targetUrl);
-            });
-            window.location.href = addAttemptTimestampToTr(targetUrl);
-            // Some browsers leave this page open when no app handles the UPI
-            // scheme. Offer a user-initiated retry after the handoff attempt.
-            setTimeout(() => {
-                handoffDelayElapsed = true;
-                showMobileFallback();
-            }, 1800);
-        } else {
-            // Desktop: render QR code so the user can scan with their phone
-            redirectingState.classList.add('hidden');
-            desktopState.classList.remove('hidden');
+            const timeout = setTimeout(() => finish(typeof QRCode !== 'undefined'), 10000);
+            script.addEventListener('load', () => finish(typeof QRCode !== 'undefined'), { once: true });
+            script.addEventListener('error', () => finish(false), { once: true });
+            if (typeof QRCode !== 'undefined') finish(true);
+        });
+    }
 
-            const qrScript = document.getElementById('qrcode-library');
-            if (typeof QRCode === 'undefined' && qrScript) {
-                // The QR library loads asynchronously; don't hold routing until
-                // every page resource finishes loading.
-                await new Promise(resolve => {
-                    const timeout = setTimeout(resolve, 10000);
-                    qrScript.addEventListener('load', () => {
-                        clearTimeout(timeout);
-                        resolve();
-                    }, { once: true });
-                    qrScript.addEventListener('error', () => {
-                        clearTimeout(timeout);
-                        resolve();
-                    }, { once: true });
-                    if (typeof QRCode !== 'undefined') {
-                        clearTimeout(timeout);
-                        resolve();
-                    }
-                });
-            }
-
-            if (typeof QRCode === 'undefined') {
-                showError("QR library failed to load. Please refresh and try again.");
-                return;
-            }
-
-            new QRCode(document.getElementById("qrcode"), {
-                text: addAttemptTimestampToTr(targetUrl),
-                width: 200,
-                height: 200,
-                correctLevel: QRCode.CorrectLevel.M
-            });
+    function downloadQr(orderReference) {
+        const canvas = qrContainer.querySelector('canvas');
+        const image = qrContainer.querySelector('img');
+        let dataUrl = '';
+        if (canvas && typeof canvas.toDataURL === 'function') {
+            dataUrl = canvas.toDataURL('image/png');
+        } else if (image && image.src.startsWith('data:image/')) {
+            dataUrl = image.src;
         }
+        if (!dataUrl) {
+            copyConfirmation.dataset.error = 'true';
+            copyConfirmation.innerText = 'The QR image is not ready to download yet.';
+            return;
+        }
+
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `AutoKart-order-${orderReference}-upi-qr.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    }
+
+    async function copyUpiId(upiId) {
+        copyConfirmation.innerText = '';
+        delete copyConfirmation.dataset.error;
+        manualCopyInput.classList.add('hidden');
+        manualCopyLabel.classList.add('hidden');
+
+        try {
+            if (!navigator.clipboard || !navigator.clipboard.writeText || !window.isSecureContext) {
+                throw new Error('Clipboard access is unavailable');
+            }
+            await navigator.clipboard.writeText(upiId);
+            copyConfirmation.innerText = 'UPI ID copied';
+        } catch (error) {
+            manualCopyInput.value = upiId;
+            manualCopyInput.classList.remove('hidden');
+            manualCopyLabel.classList.remove('hidden');
+            manualCopyInput.focus();
+            manualCopyInput.select();
+            copyConfirmation.dataset.error = 'true';
+            copyConfirmation.innerText = 'Clipboard access is unavailable. The UPI ID is selected below for manual copying.';
+        }
+
+        setTimeout(() => {
+            if (!copyConfirmation.dataset.error) copyConfirmation.innerText = '';
+        }, 2400);
+    }
+
+    const rawSearch = window.location.search.slice(1);
+    const paymentLinkIndex = rawSearch.indexOf('paymentLink=');
+    let paymentLink = null;
+    if (paymentLinkIndex !== -1) {
+        const rawPaymentLink = rawSearch.slice(paymentLinkIndex + 'paymentLink='.length);
+        if (/^[a-z][a-z0-9+.-]*%3a/i.test(rawPaymentLink)) {
+            try {
+                paymentLink = decodeURIComponent(rawPaymentLink);
+            } catch (error) {
+                paymentLink = rawPaymentLink;
+            }
+        } else {
+            paymentLink = rawPaymentLink;
+        }
+    }
+
+    if (!paymentLink) {
+        showError('Payment link is missing', 'This link does not include a paymentLink value. Please reopen checkout from your AutoKart order.');
         return;
     }
 
-    // --- ROUTE 2: STANDARD HTTPS PAYMENT GATEWAYS ---
-    try {
-        const parsedUrl = new URL(targetUrl);
-
-        // Block every non-HTTPS scheme: data:, javascript:, blob:, ftp:, http:
-        if (parsedUrl.protocol !== 'https:') {
-            showError("Only HTTPS payment gateway links are permitted.");
+    if (!/^upi:\/\/pay\?/i.test(paymentLink)) {
+        let parsedPaymentLink;
+        try {
+            parsedPaymentLink = new URL(paymentLink);
+        } catch (error) {
+            showError('Payment link could not be read', 'This payment link is invalid. Please reopen checkout from your AutoKart order.');
             return;
         }
-
-        const hostname = parsedUrl.hostname.toLowerCase();
-
-        // Exact match only — no wildcard subdomain trust
-        const isDomainTrusted = trustedDomains.some(domain =>
-            hostname === domain
-        );
-
-        if (!isDomainTrusted) {
-            showError("This payment gateway domain is not authorised. Redirect blocked.");
+        if (parsedPaymentLink.protocol !== 'https:' || !trustedGatewayDomains.includes(parsedPaymentLink.hostname.toLowerCase())) {
+            showError('Payment provider unavailable', 'This payment provider is not authorised for checkout. Please contact AutoKart support.');
             return;
         }
-
-        window.location.href = targetUrl;
-
-    } catch (e) {
-        showError("The payment link could not be parsed. Please check the URL.");
+        window.location.href = paymentLink;
+        return;
     }
+
+    const queryStart = paymentLink.indexOf('?');
+    const upiParams = new URLSearchParams(paymentLink.slice(queryStart + 1));
+    const upiId = (upiParams.get('pa') || '').trim();
+    const accountHolderName = (upiParams.get('pn') || '').trim();
+    const amount = parseAmount(upiParams.get('am') || '');
+    const currency = (upiParams.get('cu') || 'INR').toUpperCase();
+    const transactionReference = (upiParams.get('tr') || '').trim();
+    const transactionNote = (upiParams.get('tn') || '').trim();
+
+    if (!/^[A-Za-z0-9._+-]{2,128}@[A-Za-z0-9.-]{2,64}$/.test(upiId)) {
+        showError('UPI ID is invalid', 'The payment link does not contain a valid UPI ID. Please reopen checkout from your AutoKart order.');
+        return;
+    }
+    if (!accountHolderName) {
+        showError('Account holder name is missing', 'The payment link does not include an account holder name. Please reopen checkout from your AutoKart order.');
+        return;
+    }
+    if (amount === null) {
+        showError('Payment amount is invalid', 'The payment link does not contain a valid amount. Please reopen checkout from your AutoKart order.');
+        return;
+    }
+    if (currency !== 'INR') {
+        showError('Currency is not supported', 'This checkout page supports INR payments only.');
+        return;
+    }
+
+    const amountText = new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }).format(amount);
+    const orderReference = transactionReference || transactionNote || 'Not provided';
+
+    document.getElementById('vendor-name').innerText = 'AutoKart';
+    document.getElementById('account-holder-name').innerText = accountHolderName;
+    document.getElementById('amount').innerText = amountText;
+    document.getElementById('upi-id-display').innerText = upiId;
+    document.getElementById('order-reference').innerText = orderReference;
+    document.getElementById('payment-status').dataset.status = 'pending';
+    document.getElementById('payment-status-text').innerText = 'Payment status: Pending';
+    manualCopyInput.value = upiId;
+
+    const qrScript = document.getElementById('qrcode-library');
+    const qrReady = await waitForQrLibrary(qrScript);
+    if (!qrReady) {
+        showError('QR code unavailable', 'The payment QR could not be generated. Check your connection and reload this page, or copy the UPI ID from the payment details.');
+        return;
+    }
+
+    const generateFreshQr = () => {
+        qrContainer.innerHTML = '';
+        new QRCode(qrContainer, {
+            text: addAttemptTimestampToTr(paymentLink),
+            width: 240,
+            height: 240,
+            colorDark: '#17243a',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+        });
+    };
+
+    generateFreshQr();
+    copyButton.addEventListener('click', () => copyUpiId(upiId));
+    downloadButton.addEventListener('click', () => downloadQr(transactionReference || 'payment'));
+    refreshQrButton.disabled = !transactionReference;
+    refreshQrButton.addEventListener('click', generateFreshQr);
+
+    loadingState.classList.add('hidden');
+    paymentState.classList.remove('hidden');
 }
 
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', routePayment, { once: true });
+    document.addEventListener('DOMContentLoaded', loadPaymentPage, { once: true });
 } else {
-    routePayment();
+    loadPaymentPage();
 }
