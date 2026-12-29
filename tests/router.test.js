@@ -18,17 +18,24 @@ function makeClassList() {
 }
 
 async function runRouter({ search, userAgent = 'Desktop Browser', maxTouchPoints = 0, qrLibrary = true }) {
-    const ids = ['redirecting-state', 'desktop-state', 'error-state', 'error-message', 'qrcode', 'qrcode-library'];
-    const elements = Object.fromEntries(ids.map(id => [id, { id, classList: makeClassList(), innerText: '', listeners: {} }]));
+    const ids = ['redirecting-state', 'desktop-state', 'mobile-fallback-state', 'retry-upi-button', 'error-state', 'error-message', 'qrcode', 'qrcode-library'];
+    const elements = Object.fromEntries(ids.map(id => [id, { id, classList: makeClassList(), innerText: '', listeners: {}, addEventListener(name, callback) { this.listeners[name] = callback; } }]));
     elements['desktop-state'].classList.add('hidden');
+    elements['mobile-fallback-state'].classList.add('hidden');
     elements['error-state'].classList.add('hidden');
-    elements['qrcode-library'].addEventListener = (name, callback) => {
-        elements['qrcode-library'].listeners[name] = callback;
+    const redirectingContent = { h3: { innerText: '' }, p: { innerText: '' } };
+    elements['redirecting-state'].querySelector = selector => redirectingContent[selector];
+
+    const timers = [];
+    const schedule = callback => {
+        timers.push(callback);
+        return timers.length;
     };
 
     const documentListeners = {};
     const document = {
         readyState: 'loading',
+        visibilityState: 'visible',
         getElementById(id) { return elements[id]; },
         addEventListener(name, callback) { documentListeners[name] = callback; }
     };
@@ -39,8 +46,8 @@ async function runRouter({ search, userAgent = 'Desktop Browser', maxTouchPoints
         navigator: { userAgent, maxTouchPoints },
         URL,
         URLSearchParams,
-        setTimeout,
-        clearTimeout,
+        setTimeout: schedule,
+        clearTimeout() {},
         QRCode: qrLibrary ? Object.assign(function QRCode(element, options) {
             element.qr = options;
         }, { CorrectLevel: { M: 0 } }) : undefined
@@ -49,7 +56,7 @@ async function runRouter({ search, userAgent = 'Desktop Browser', maxTouchPoints
     vm.runInNewContext(routerSource, context, { filename: 'router.js' });
     const completed = documentListeners.DOMContentLoaded();
     await completed;
-    return { elements, location };
+    return { elements, location, timers, documentListeners, redirectingContent };
 }
 
 test('encoded UPI link renders a desktop QR with all payment fields', async () => {
@@ -66,7 +73,7 @@ test('raw UPI link preserves ampersand-delimited payment fields', async () => {
     const upi = 'upi://pay?pa=test-merchant@example&pn=Test%20User&am=875.00&cu=INR';
     const { elements } = await runRouter({ search: `?paymentLink=${upi}` });
 
-    assert.equal(elements.qrcode.qr.text, decodeURIComponent(upi));
+    assert.equal(elements.qrcode.qr.text, upi);
     assert.equal(elements['desktop-state'].classList.contains('hidden'), false);
 });
 
@@ -79,6 +86,26 @@ test('valid UPI link launches the native app on mobile', async () => {
     });
 
     assert.equal(location.href, upi);
+});
+
+test('UPI mobile attempts append a fresh timestamp to tr and show a retry fallback', async () => {
+    const upi = 'upi://pay?pa=test-merchant@example&am=875.00&cu=INR&tr=order-123';
+    const { elements, location, timers, redirectingContent } = await runRouter({
+        search: `?paymentLink=${encodeURIComponent(upi)}`,
+        userAgent: 'Mozilla/5.0 (Android)',
+        maxTouchPoints: 5
+    });
+
+    assert.match(location.href, /&tr=order-123-\d+$/);
+    assert.equal(redirectingContent.h3.innerText, 'Opening your UPI app...');
+
+    const firstAttempt = location.href;
+    elements['retry-upi-button'].listeners.click();
+    assert.match(location.href, /&tr=order-123-\d+$/);
+    assert.notEqual(location.href, firstAttempt);
+
+    timers[0]();
+    assert.equal(elements['mobile-fallback-state'].classList.contains('hidden'), false);
 });
 
 test('Cashfree production and test hosts are allowed', async (t) => {

@@ -23,7 +23,7 @@
     -->
     <meta http-equiv="Content-Security-Policy"
           content="default-src 'none';
-                   script-src 'sha256-t0+18TJSxSiuPv655v+nwOwixkgm89AZFlJ8QM47glU='
+                   script-src 'sha256-pxVKUYtEgNKJalJx25zhyKDO3Ebr5A3Oe8Dv6EflHmY='
                                https://cdnjs.cloudflare.com;
                    style-src 'unsafe-inline';
                    img-src 'self' data:;
@@ -43,7 +43,7 @@
         Keeping JS external allows CSP to whitelist it by hash without unsafe-inline.
     -->
     <script src="./router.js"
-            integrity="sha256-t0+18TJSxSiuPv655v+nwOwixkgm89AZFlJ8QM47glU="
+            integrity="sha256-pxVKUYtEgNKJalJx25zhyKDO3Ebr5A3Oe8Dv6EflHmY="
             crossorigin="anonymous"></script>
 
     <style>
@@ -87,6 +87,17 @@
             border-radius: 8px;
         }
 
+        .retry-button {
+            border: 0;
+            border-radius: 8px;
+            background: #0070f3;
+            color: #fff;
+            cursor: pointer;
+            font: inherit;
+            font-weight: 600;
+            padding: 12px 18px;
+        }
+
         .hidden {
             display: none !important;
         }
@@ -120,7 +131,14 @@
             <div id="qrcode"></div>
         </div>
 
-        <!-- State 3: Errors / Blocks -->
+        <!-- State 3: UPI app did not open or the user returned to this page -->
+        <div id="mobile-fallback-state" class="hidden">
+            <h3>Still need to pay?</h3>
+            <p>If your UPI app did not open, tap below to try again.</p>
+            <button id="retry-upi-button" class="retry-button" type="button">Open UPI app</button>
+        </div>
+
+        <!-- State 4: Errors / Blocks -->
         <div id="error-state" class="hidden">
             <h3 class="error">Payment Blocked</h3>
             <p id="error-message">This redirect cannot be processed safely.</p>

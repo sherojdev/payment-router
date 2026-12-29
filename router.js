@@ -14,16 +14,10 @@ async function routePayment() {
     // ROUTING ENGINE
     // =========================================================
 
-    // WHY NOT URLSearchParams.get()?
-    // URLSearchParams splits on every '&', so an unencoded UPI link like:
-    //   ?paymentLink=upi://pay?pa=x@y&am=875.00&cu=INR
-    // gets truncated to just: upi://pay?pa=x@y
-    // (the browser treats &am= and &cu= as separate top-level params)
-    //
-    // FIX: grab the raw query string and take everything after 'paymentLink='
-    // This is greedy — it captures the full value including any unencoded & chars.
-    // Works correctly for both encoded (?paymentLink=upi%3A%2F%2F...) and
-    // unencoded (?paymentLink=upi://pay?pa=...&am=...) URLs.
+    // Grab the raw query string so ampersands inside an unencoded payment link
+    // remain part of that link. Decode only links whose scheme separator was
+    // encoded by the outer URL. This preserves escapes already inside raw UPI
+    // parameters, such as %20 in the payee name or transaction note.
     const rawSearch   = window.location.search.slice(1); // strip leading '?'
     const plPrefix    = 'paymentLink=';
     const plIndex     = rawSearch.indexOf(plPrefix);
@@ -31,18 +25,21 @@ async function routePayment() {
 
     if (plIndex !== -1) {
         const rawValue = rawSearch.slice(plIndex + plPrefix.length);
-        try {
-            // If the caller used encodeURIComponent(), decode it back.
-            // If it was passed raw (unencoded), decodeURIComponent is a safe no-op.
-            targetUrl = decodeURIComponent(rawValue);
-        } catch (e) {
-            // Malformed encoding — use the raw string as-is
+        if (/^[a-z][a-z0-9+.-]*%3a/i.test(rawValue)) {
+            try {
+                targetUrl = decodeURIComponent(rawValue);
+            } catch (e) {
+                targetUrl = rawValue;
+            }
+        } else {
             targetUrl = rawValue;
         }
     }
 
     const redirectingState = document.getElementById('redirecting-state');
     const desktopState     = document.getElementById('desktop-state');
+    const mobileFallbackState = document.getElementById('mobile-fallback-state');
+    const retryUpiButton   = document.getElementById('retry-upi-button');
     const errorState       = document.getElementById('error-state');
     const errorMessage     = document.getElementById('error-message');
 
@@ -51,6 +48,34 @@ async function routePayment() {
         desktopState.classList.add('hidden');
         errorState.classList.remove('hidden');
         errorMessage.innerText = msg;
+    }
+
+    let lastAttemptTimestamp = 0;
+    function addAttemptTimestampToTr(upiUrl) {
+        const queryStart = upiUrl.indexOf('?');
+        if (queryStart === -1) return upiUrl;
+
+        const fragmentStart = upiUrl.indexOf('#', queryStart);
+        const queryEnd = fragmentStart === -1 ? upiUrl.length : fragmentStart;
+        const query = upiUrl.slice(queryStart + 1, queryEnd);
+        const fields = query.split('&');
+        const trIndex = fields.findIndex(field => {
+            const equalsIndex = field.indexOf('=');
+            return (equalsIndex === -1 ? field : field.slice(0, equalsIndex)) === 'tr';
+        });
+        if (trIndex === -1) return upiUrl;
+
+        const timestamp = Math.max(Date.now(), lastAttemptTimestamp + 1);
+        lastAttemptTimestamp = timestamp;
+        const field = fields[trIndex];
+        const equalsIndex = field.indexOf('=');
+        const key = equalsIndex === -1 ? field : field.slice(0, equalsIndex);
+        const value = equalsIndex === -1 ? '' : field.slice(equalsIndex + 1);
+        fields[trIndex] = `${key}=${value}-${timestamp}`;
+
+        return upiUrl.slice(0, queryStart + 1)
+            + fields.join('&')
+            + (fragmentStart === -1 ? '' : upiUrl.slice(fragmentStart));
     }
 
     if (!targetUrl) {
@@ -94,7 +119,26 @@ async function routePayment() {
         }
 
         if (isMobile) {
-            window.location.href = targetUrl;
+            redirectingState.querySelector('h3').innerText = 'Opening your UPI app...';
+            redirectingState.querySelector('p').innerText = 'If it does not open, use the button below to try again.';
+            let handoffDelayElapsed = false;
+            const showMobileFallback = () => {
+                if (handoffDelayElapsed && document.visibilityState === 'visible') {
+                    redirectingState.classList.add('hidden');
+                    mobileFallbackState.classList.remove('hidden');
+                }
+            };
+            document.addEventListener('visibilitychange', showMobileFallback);
+            retryUpiButton.addEventListener('click', () => {
+                window.location.href = addAttemptTimestampToTr(targetUrl);
+            });
+            window.location.href = addAttemptTimestampToTr(targetUrl);
+            // Some browsers leave this page open when no app handles the UPI
+            // scheme. Offer a user-initiated retry after the handoff attempt.
+            setTimeout(() => {
+                handoffDelayElapsed = true;
+                showMobileFallback();
+            }, 1800);
         } else {
             // Desktop: render QR code so the user can scan with their phone
             redirectingState.classList.add('hidden');
@@ -127,7 +171,7 @@ async function routePayment() {
             }
 
             new QRCode(document.getElementById("qrcode"), {
-                text: targetUrl,
+                text: addAttemptTimestampToTr(targetUrl),
                 width: 200,
                 height: 200,
                 correctLevel: QRCode.CorrectLevel.M
