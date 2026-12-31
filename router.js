@@ -78,7 +78,7 @@ async function loadPaymentPage() {
         });
     }
 
-    function downloadQr(orderReference) {
+    async function downloadQr(orderReference) {
         const canvas = qrContainer.querySelector('canvas');
         const image = qrContainer.querySelector('img');
         let dataUrl = '';
@@ -93,9 +93,33 @@ async function loadPaymentPage() {
             return;
         }
 
+        const filename = `AutoKart-order-${orderReference}-upi-qr.png`;
+        // Mobile Safari and some Android browsers ignore `download` for data URLs.
+        // Prefer the native share sheet, which lets the user save the PNG to Files/Photos.
+        if (navigator.share && navigator.canShare && typeof fetch === 'function') {
+            try {
+                const blob = await (await fetch(dataUrl)).blob();
+                const file = new File([blob], filename, { type: 'image/png' });
+                if (navigator.canShare({ files: [file] })) {
+                    await navigator.share({ files: [file], title: 'Payment QR code' });
+                    return;
+                }
+            } catch (error) {
+                if (error && error.name === 'AbortError') return;
+                // Continue to the browser download fallback.
+            }
+        }
+
+        // Opening the PNG gives mobile browsers without file sharing a reliable
+        // way to save it from their image viewer.
+        if (typeof window.open === 'function') {
+            window.open(dataUrl, '_blank');
+            return;
+        }
+
         const link = document.createElement('a');
         link.href = dataUrl;
-        link.download = `AutoKart-order-${orderReference}-upi-qr.png`;
+        link.download = filename;
         document.body.appendChild(link);
         link.click();
         link.remove();

@@ -9,7 +9,7 @@
 /*
   # Prevent this page from being embedded in iframes (clickjacking protection)
   # frame-ancestors in <meta> CSP is ignored by browsers — HTTP header is required.
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-IG+ENoHIHO6vaabpoBdg7vECkHy8RzhURbFxdgTZrFw=' https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'none';
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-uiLNJCpiMyu3I8iVtt3P0SnuFb9iOWhVz9TWZmdeJ6Y=' https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'none';
 
   # Legacy clickjacking header for browsers that don't support CSP frame-ancestors
   X-Frame-Options: DENY
